@@ -1,0 +1,37 @@
+@"
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# IDE settings
+.vscode/
+.idea/
+
+# Private documents
+uploads/
+outputs/
+private_data/
+
+# Logs and temporary files
+*.log
+*.tmp
+
+# Local database
+*.db
+*.sqlite3
+
+# Downloaded models
+models/
+"@ | Set-Content .gitignore
