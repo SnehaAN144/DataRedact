@@ -2,10 +2,14 @@
 """
 DataRedact - Structure-Aware Entity Refinement
 
-Proposed extension for:
+Features:
 1. Cross-field entity correction
 2. Redundant overlap resolution
 3. Preservation of specific identifiers
+4. UPI and URL overlap correction
+5. Indian and US bank account disambiguation
+6. Field label false-positive suppression
+7. Exact duplicate removal
 """
 
 import re
@@ -21,6 +25,22 @@ class EntityRefiner:
         "NRP"
     }
 
+    KNOWN_FIELD_LABELS = {
+        "usn",
+        "upi",
+        "upi id",
+        "ifsc",
+        "ifsc code",
+        "pan",
+        "pan number",
+        "aadhaar",
+        "aadhaar number",
+        "passport number",
+        "bank account number",
+        "voter id",
+        "gstin"
+    }
+
     FIELD_BOUNDARY = re.compile(
         r"\r?\n\s*[A-Za-z][A-Za-z0-9 _/-]{0,40}\s*:"
     )
@@ -29,12 +49,14 @@ class EntityRefiner:
 
         corrected = []
 
+        # ==========================================
+        # STAGE 1: Cross-field boundary correction
+        # ==========================================
+
         for entity in entities:
 
             item = entity.copy()
 
-            # Correct generic NLP entities that
-            # extend into the next form field.
             if item["entity_type"] in self.GENERIC_ENTITIES:
 
                 start = item["start"]
@@ -42,15 +64,18 @@ class EntityRefiner:
 
                 segment = text[start:end]
 
-                # Include following text so the field's
-                # colon can be recognized.
-                extended = text[start:min(len(text), end + 45)]
+                extended = text[
+                    start:min(len(text), end + 45)
+                ]
 
                 boundary = self.FIELD_BOUNDARY.search(
                     extended
                 )
 
-                if boundary and boundary.start() < len(segment):
+                if (
+                    boundary
+                    and boundary.start() < len(segment)
+                ):
 
                     new_value = segment[
                         :boundary.start()
@@ -67,6 +92,10 @@ class EntityRefiner:
                     )
 
             corrected.append(item)
+
+        # ==========================================
+        # STAGE 2: Overlap resolution
+        # ==========================================
 
         resolved = []
 
@@ -89,7 +118,32 @@ class EntityRefiner:
                     and other["end"] == entity["end"]
                 )
 
-                # Suppress URL inside an email address.
+                # Rule 1:
+                # Suppress URL fragments inside UPI IDs.
+
+                if (
+                    entity["entity_type"] == "URL"
+                    and other["entity_type"] == "IN_UPI_ID"
+                    and contained
+                ):
+                    suppress = True
+                    break
+
+                # Rule 2:
+                # Prefer explicitly labeled Indian bank
+                # accounts over competing US bank types.
+
+                if (
+                    entity["entity_type"] == "US_BANK_NUMBER"
+                    and other["entity_type"] == "IN_BANK_ACCOUNT"
+                    and same_span
+                ):
+                    suppress = True
+                    break
+
+                # Rule 3:
+                # Suppress URL fragments inside emails.
+
                 if (
                     entity["entity_type"] == "URL"
                     and other["entity_type"] == "EMAIL_ADDRESS"
@@ -98,8 +152,10 @@ class EntityRefiner:
                     suppress = True
                     break
 
-                # Prefer a specific Indian identifier
-                # over a generic NLP label at the same span.
+                # Rule 4:
+                # Prefer specific Indian identifiers
+                # over generic NLP entities at the same span.
+
                 if (
                     entity["entity_type"]
                     in self.GENERIC_ENTITIES
@@ -109,10 +165,44 @@ class EntityRefiner:
                     suppress = True
                     break
 
+            # ======================================
+            # STAGE 3: Field label suppression
+            # ======================================
+
+            if (
+                not suppress
+                and entity["entity_type"]
+                in self.GENERIC_ENTITIES
+                and entity["value"].strip().lower()
+                in self.KNOWN_FIELD_LABELS
+            ):
+
+                line_start = text.rfind(
+                    "\n", 0, entity["start"]
+                ) + 1
+
+                prefix = text[
+                    line_start:entity["start"]
+                ]
+
+                suffix = text[entity["end"]:]
+
+                # Suppress only when the detected text
+                # appears as an explicit form field label.
+
+                if (
+                    not prefix.strip()
+                    and suffix.lstrip(" \t").startswith(":")
+                ):
+                    suppress = True
+
             if not suppress:
                 resolved.append(entity)
 
-        # Remove exact duplicates.
+        # ==========================================
+        # STAGE 4: Exact duplicate removal
+        # ==========================================
+
         unique = {}
 
         for entity in resolved:
@@ -129,6 +219,10 @@ class EntityRefiner:
                 > unique[key]["confidence"]
             ):
                 unique[key] = entity
+
+        # ==========================================
+        # STAGE 5: Return ordered entities
+        # ==========================================
 
         return sorted(
             unique.values(),
