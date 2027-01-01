@@ -1,11 +1,4 @@
-"""Why are we creating this module?
-Instead of loading the AI model every time a document is uploaded, we can initialize PIIDetector once and reuse it for multiple documents.
-
-This will help reduce repeated model-loading overhead.
-
-It also provides a structured output containing entity type, 
-detected value, character positions, confidence score and processing time.
- Our future risk engine and anonymization module can consume this output."""
+""""""
 """
 DataRedact - Unified PII Detection Engine
 CPU-only implementation.
@@ -16,7 +9,9 @@ import spacy
 
 from presidio_analyzer import AnalyzerEngine
 from presidio_analyzer.nlp_engine import NlpEngineProvider
-
+from recognizers.custom_indian_recognizers import (
+    register_custom_recognizers
+)
 from recognizers.indian_recognizers import (
     register_indian_recognizers
 )
@@ -27,7 +22,8 @@ class PIIDetector:
     def __init__(
         self,
         model_name="en_core_web_lg",
-        enable_indian=True
+        enable_indian=True,
+        enable_custom=True
     ):
         spacy.require_cpu()
 
@@ -64,7 +60,14 @@ class PIIDetector:
                     self.analyzer
                 )
             )
+        self.custom_recognizers = []
 
+        if enable_custom:
+            self.custom_recognizers = (
+                register_custom_recognizers(
+                    self.analyzer
+                )
+            )
         self.loading_time = (
             time.perf_counter() - start
         )
